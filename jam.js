@@ -109,7 +109,7 @@ function jamHome(){const nx=nextJam(),T=JAM,row=(j,i)=>`<button class="stop ${i%
 
 // one lesson: intro, then its rounds
 function jam(it){const L=jamById(it.id),rounds=L.map?[{k:'watch'},{k:'with'},{k:'own'}]:[{k:'copy'},{k:'make'}],got=[];
- const go=i=>{leave();if(i<rounds.length)jamRound(L,rounds[i],i/(rounds.length),res=>{if(res)got[i]=res;go(i+1)},()=>go(i));else{const a=got.flat().filter(Boolean),n=!Mic.on||!a.length?1:(x=>x>=.75?3:x>=.45?2:1)(a.reduce((s,r)=>s+r.ok,0)/a.length);S.jam[L.id]=Math.max(S.jam[L.id]||0,n);save();next()}};
+ const go=i=>{leave();if(i<rounds.length)jamRound(L,rounds[i],i/(rounds.length),res=>{if(res)got[i]=res;go(i+1)},()=>go(i));else{const a=got.flat().filter(Boolean),n=!Mic.on||!a.length?1:(x=>x>=.75?3:x>=.45?2:1)(a.reduce((s,r)=>s+r.ok,0)/a.length);S.jam[L.id]=Math.max(S.jam[L.id]||0,n);note('jam',L.id,n);next()}};
  jamIntro(L,()=>go(0))}
 function jamIntro(L,start){let cur=null;const bpm=()=>S.bpm[L.id]??L.bpm;
  app.innerHTML=`${bar()}<main class="page"><div class="head"><h1>${L.t}</h1><p style="font-size:17px;margin-top:6px">${L.idea}</p></div><div style="padding:0 16px 20px;display:grid;gap:14px">${L.ex?L.ex.map(([n],i)=>`<section class="card ex"><div class="hd"><h3>${n}</h3>${btn('e'+i,'Listen','sm','play')}</div><div class="score" id="x${i}"></div></section>`).join(''):`<section class="card"><h3>The plan</h3><div class="list">${L.map.map((m,i)=>`<div><b style="width:64px;flex:none">Bars ${i*2+1}–${i*2+2}</b><span>${m.do}</span></div>`).join('')}</div></section>`}

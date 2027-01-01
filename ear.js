@@ -12,10 +12,29 @@ function makeDetector(sr){
   const a=d[best-1],b=d[best],c=d[best+1],den=a-2*b+c,sh=den?Math.max(-.5,Math.min(.5,(a-c)/(2*den))):0;
   return{f:sr/(best+sh),c:1-b,r}};
  det.need=need;det.hop=Math.round(sr*HOP_S);return det}
+// ---- takes the app's own sound back out of the microphone. It knows exactly what it is playing, so it learns how that
+// sounds by the time it reaches the mic (delay, speaker, room) and subtracts it. Partitioned frequency-domain Kalman filter,
+// which keeps its learning steady while she plays over the top.
+class FFT{constructor(n){this.n=n;this.c=new Float64Array(n/2);this.s=new Float64Array(n/2);for(let i=0;i<n/2;i++){this.c[i]=Math.cos(2*Math.PI*i/n);this.s[i]=Math.sin(2*Math.PI*i/n)}this.r=new Uint32Array(n);const b=Math.log2(n);for(let i=0;i<n;i++){let x=i,y=0;for(let k=0;k<b;k++){y=y<<1|x&1;x>>=1}this.r[i]=y}}
+ run(re,im,inv){const n=this.n,R=this.r,C=this.c,S=this.s;for(let i=0;i<n;i++){const j=R[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let h=1;h<n;h<<=1){const st=n/(h<<1);for(let i=0;i<n;i+=h<<1)for(let k=0,w=0;k<h;k++,w+=st){const a=i+k,b=a+h,c=C[w],s=inv?S[w]:-S[w],xr=re[b]*c-im[b]*s,xi=re[b]*s+im[b]*c;re[b]=re[a]-xr;im[b]=im[a]-xi;re[a]+=xr;im[a]+=xi}}
+  if(inv)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}}}
+class Echo{constructor(N=1024,P=12){const B=N+1,mk=()=>Array.from({length:P},()=>new Float64Array(B));Object.assign(this,{N,P,B,f:new FFT(2*N),Xr:mk(),Xi:mk(),Wr:mk(),Wi:mk(),C:mk(),old:new Float64Array(N),S:new Float64Array(B).fill(1e-3),re:new Float64Array(2*N),im:new Float64Array(2*N),h:0,k:0,level:0,quiet:99});this.C.forEach(c=>c.fill(.05))}
+ process(y,x){const {N,P,B,f,re,im,Xr,Xi,Wr,Wi,C,S}=this,out=new Float32Array(N);let px=0;for(let i=0;i<N;i++)px+=x[i]*x[i];this.quiet=px/N<1e-9?this.quiet+1:0;if(this.quiet>P){this.level=0;this.old.fill(0);return y}
+  this.h=(this.h+P-1)%P;const H=this.h;for(let i=0;i<N;i++){re[i]=this.old[i];re[N+i]=x[i];this.old[i]=x[i]}im.fill(0);f.run(re,im);for(let b=0;b<B;b++){Xr[H][b]=re[b];Xi[H][b]=im[b]}
+  const yr=new Float64Array(B),yi=new Float64Array(B),pw=new Float64Array(B);for(let p=0;p<P;p++){const j=(H+p)%P,a=Xr[j],c=Xi[j],u=Wr[p],v=Wi[p],q=C[p];for(let b=0;b<B;b++){yr[b]+=a[b]*u[b]-c[b]*v[b];yi[b]+=a[b]*v[b]+c[b]*u[b];pw[b]+=(a[b]*a[b]+c[b]*c[b])*q[b]}}
+  const inv=(r,i)=>{for(let b=0;b<B;b++){re[b]=r[b];im[b]=i[b]}for(let b=1;b<N;b++){re[2*N-b]=r[b];im[2*N-b]=-i[b]}f.run(re,im,true)};
+  inv(yr,yi);let e=0;for(let i=0;i<N;i++){const s=re[N+i];e+=s*s;out[i]=y[i]-s}this.level=Math.sqrt(e/N);
+  for(let i=0;i<N;i++){re[i]=0;re[N+i]=out[i]}im.fill(0);f.run(re,im);const er=re.slice(0,B),ei=im.slice(0,B);
+  for(let b=0;b<B;b++)S[b]=S[b]*.8+(er[b]*er[b]+ei[b]*ei[b])*.2;
+  const A=.9995;for(let p=0;p<P;p++){const j=(H+p)%P,a=Xr[j],c=Xi[j],u=Wr[p],v=Wi[p],q=C[p];for(let b=0;b<B;b++){const g=q[b]/(.5*pw[b]+S[b]+1e-6),kr=a[b]*g,ki=-c[b]*g;u[b]+=kr*er[b]-ki*ei[b];v[b]+=kr*ei[b]+ki*er[b];q[b]=Math.min(1,A*Math.max(0,1-.5*g*(a[b]*a[b]+c[b]*c[b]))*q[b]+(1-A)*(u[b]*u[b]+v[b]*v[b]))+1e-9}}
+  // keep each part of the filter causal, two parts at a time
+  for(let n=0;n<2;n++){const p=this.k=(this.k+1)%P;inv(Wr[p],Wi[p]);for(let i=0;i<N;i++)re[N+i]=0;im.fill(0);f.run(re,im);for(let b=0;b<B;b++){Wr[p][b]=re[b];Wi[p][b]=im[b]}}
+  return out}}
 // Chops a live stream of samples into frames.
 class Stream{constructor(sr){this.sr=sr;this.det=makeDetector(sr);this.buf=new Float32Array(this.det.need*4);this.n=0;this.pos=0;this.gate=.004}
  push(x,cb){let off=0;while(off<x.length){const k=Math.min(x.length-off,this.buf.length-this.n);this.buf.set(x.subarray(off,off+k),this.n);this.n+=k;off+=k;
-   let o=0;while(this.n-o>=this.det.need){const q=this.det(this.buf,o),on=q.f&&q.r>this.gate;cb({t:(this.pos+o+this.det.need*.4)/this.sr,m:on?69+12*Math.log2(q.f/440):null,r:q.r,c:q.c});o+=this.det.hop}
+   let o=0;while(this.n-o>=this.det.need){const q=this.det(this.buf,o),on=q.f&&q.r>Math.max(this.gate,(this.floor||0));cb({t:(this.pos+o+this.det.need*.4)/this.sr,m:on?69+12*Math.log2(q.f/440):null,r:q.r,c:q.c});o+=this.det.hop}
    if(o){this.buf.copyWithin(0,o,this.n);this.n-=o;this.pos+=o}}}}
 const med=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
@@ -32,7 +51,7 @@ function linkOf(fr,a,b,t0,t1,off){let la=null,fb=null;for(const f of fr){if(f.t<
 const linkScore=l=>clamp(1-(l.gap-.07)/.22);
 // ---- graded performance in time. targets: {s,e,midi,link,k}
 function gradeTimed(fr,tg,beat){const off=tuningOf(fr),voiced=fr.filter(f=>f.m!=null);
- if(voiced.length<12)return{silent:true,score:0,stars:0,per:tg.map(()=>({st:'miss'})),parts:{notes:0,time:0,flow:null},links:[],off:0,lag:0};
+ if(voiced.length<Math.max(12,fr.length*.04))return{silent:true,score:0,stars:0,per:tg.map(()=>({st:'miss'})),parts:{notes:0,time:0,flow:null},links:[],off:0,lag:0};
  const near=(m,t)=>Math.abs(m-off-t)<.55;
  // phone and player delay: one shift for the whole take
  let bd=0,bs=-1;for(let d=-.08;d<=.32;d+=.02){let s=0,j=0;for(const f of voiced){const t=f.t-d;while(j<tg.length-1&&t>=tg[j+1].s)j++;const g=tg[j];if(t>=g.s&&t<g.e&&near(f.m,g.midi))s++}s*=1-Math.abs(d-.06)*.25;if(s>bs){bs=s;bd=d}}
@@ -99,4 +118,4 @@ function notesOf(fr,lo,hi,off=0){const v=fr.filter(f=>f.m!=null&&f.m-off>lo-.6&&
  end();return out}
 // her copy of a lick against the original: right note, started at the right moment
 function matchLick(ns,tg,beat){let best={score:0,lag:.08,hits:0};if(!ns.length)return best;for(let d=-.1;d<=.36;d+=.02){const used=new Set;let h=0;for(const g of tg){let bi=-1,bd=beat*.36;ns.forEach((n,i)=>{const x=Math.abs(n.t-d-g.s);if(!used.has(i)&&n.m===g.midi&&x<bd){bd=x;bi=i}});if(bi>=0){used.add(bi);h+=1-bd/beat*.3}}h-=Math.abs(d-.08)*.3;const sc=h/Math.max(tg.length,ns.length*.8);if(sc>best.score)best={score:sc,lag:d,hits:used.size}}return best}
-if(typeof module!=='undefined')module.exports={makeDetector,Stream,gradeTimed,gradeFree,Follower,Linker,Holder,linkOf,tuningOf,HOP_S,notesOf,matchLick};
+if(typeof module!=='undefined')module.exports={Echo,makeDetector,Stream,gradeTimed,gradeFree,Follower,Linker,Holder,linkOf,tuningOf,HOP_S,notesOf,matchLick};
