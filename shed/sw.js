@@ -1,0 +1,5 @@
+// keeps the whole app on the iPad, and fetches a complete new copy whenever the version below changes
+const V='50fd7aa3ac',C='shed-'+V,F=["./", "app.js", "awake.js", "ear.js", "earnet.js", "flips.js", "fonts/bs700.woff2", "fonts/bs900.woff2", "fonts/fig400.woff2", "fonts/fig600.woff2", "fonts/fig700.woff2", "icon180.png", "icon192.png", "icon512.png", "index.html", "manifest.json", "mic-worklet.js", "pat.js", "sound.js", "sounds.json", "staff.js", "style.css", "version.js"];
+self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(u=>fetch(u+'?v='+V,{cache:'reload'}).then(r=>{if(!r.ok)throw Error(u);return c.put(u,r)})))).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C&&x.startsWith('shed-')).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(caches.open(C).then(c=>c.match(e.request,{ignoreSearch:true})).then(r=>r||fetch(e.request)))});
